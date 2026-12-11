@@ -1,6 +1,6 @@
 {
   "coredns_tag": "v1.15.0",
-  "fanout_tag": "v1.18.1",
+  "fanout_tag": "v1.18.2",
   "filterlist_tag": "v0.4.8",
   "go_image": "docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f",
   "runtime_base": "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
