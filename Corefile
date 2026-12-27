@@ -15,15 +15,18 @@
     bufsize 1232
     local
 
-    # Domain filtering happens before fanout so blocked names never reach
-    # upstream resolvers and are never cached. (CoreDNS fixes the plugin
-    # execution order itself: filterlist, then cache, then fanout. The order
-    # of the blocks in this file does not change it.)
+    # Domain filtering happens before fanout, so names on a denylist never reach
+    # upstream resolvers. (CoreDNS fixes the plugin execution order itself:
+    # filterlist, then cache, then fanout. The order of the blocks in this file
+    # does not change it.)
     # Lists are read from /etc/coredns/denylists, i.e. ./denylists on the host.
     # Add 'allowlist_dir /etc/coredns/allowlists' to exempt domains again.
     filterlist {
         denylist_dir /etc/coredns/denylists
         action nxdomain
+        # check_cname off    # by default, aliases (CNAME) of blocked names are blocked too
+        # check_ip on        # also block names that resolve to a denied IP address
+        # log_queries        # log each decision with the matching rule
     }
 
     # Upstream host names (https://, h3://, quic://) are always resolved as
