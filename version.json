@@ -1,9 +1,9 @@
 {
-  "version": "2.8.0",
+  "version": "2.9.0",
   "coredns": "v1.15.0",
-  "fanout": "v1.18.2",
-  "filterlist": "v0.5.0",
-  "go": "docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f",
+  "fanout": "v1.18.3",
+  "filterlist": "v0.7.0",
+  "go": "docker.io/library/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
   "go_version": "1.27.5",
   "alpine": "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
 }
