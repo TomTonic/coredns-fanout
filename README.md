@@ -27,8 +27,11 @@ It is a good alternative to **Pi-hole**, **AdGuard Home**, or **dnsproxy** if
 you want:
 
 - **Blocking *and* fast resolution in one place** — denylists/allowlists in
-  AdGuard, EasyList/ABP, and hosts formats, combined with parallel encrypted
-  upstreams and a tuned cache.
+  AdGuard and hosts formats, combined with parallel encrypted upstreams and a
+  tuned cache.
+- **Trackers that hide behind other names** — a name is also blocked if it is
+  only an alias (CNAME) of a blocked name, and optionally if it resolves to a
+  blocked IP address.
 - **Plain-text configuration** — a single `Corefile`, no database and no admin
   UI. Keep it in git and deploy it reproducibly.
 - **Mixed encrypted transports** — DoT, DoH, DoH3, and DoQ, freely combined in
@@ -48,14 +51,14 @@ configure as code and observe with Prometheus/Grafana, not a bundled UI.
 Every component is chosen and tuned so the request hot path stays fast and the
 parts work together without wasted effort:
 
-- **Filtering in ~200 ns per query.** `filterlist` uses a hybrid matcher: exact
-  domains live in a suffix hash map (O(1) lookup), while wildcard rules compile
-  into a minimized DFA. A typical AdGuard list compiles in well under a second,
-  and lookups add roughly 0.0002 ms to a query.
+- **Filtering in ~200 ns per lookup.** `filterlist` uses a hybrid matcher: plain
+  domains live in a suffix hash map, while wildcard rules and regular
+  expressions compile into minimized DFAs. A typical AdGuard list compiles in
+  well under a second, and a lookup takes roughly 0.0002 ms.
 - **Reloads never stall lookups.** When a list changes, `filterlist` recompiles
   in the background and swaps the active matcher **atomically and lock-free** —
-  queries keep being answered at full speed during the swap, and a broken list
-  is rejected while the previous one stays live.
+  queries keep being answered at full speed during the swap. If a compile
+  fails, the previous rules stay active.
 - **Fastest usable answer wins.** `fanout`'s `race` returns the first valid
   response and cancels the remaining in-flight queries immediately. With
   `race-continue-on-error` a fast `SERVFAIL` or transport failure cannot win
@@ -123,11 +126,19 @@ It also links to the full option reference of each component
 
 ## Domain filtering
 
-The image bundles the `filterlist` plugin, placed **before** `fanout` so blocked
-names never reach your upstreams. The shipped `Corefile` uses
-`action nxdomain` and hot-reloads whenever a list file changes. Lists in
-AdGuard/EasyList/ABP and hosts formats work as-is, and an optional `allowlist_dir`
-lets you override individual matches.
+The image bundles the `filterlist` plugin, placed **before** `fanout` so names on
+a denylist never reach your upstreams. The shipped `Corefile` uses
+`action nxdomain` and hot-reloads whenever a list file changes.
+
+- **Lists made for DNS work as-is**, in AdGuard and hosts formats, including
+  wildcards, regular expressions, and the exceptions that a list makes for its
+  own rules. Browser lists such as EasyList are less suitable, because many of
+  their rules cannot be applied by a DNS server and are skipped.
+- **Aliases (CNAME) of blocked names are blocked as well.** This is on by default;
+  `check_cname off` disables it.
+- **Blocking by IP address** is optional: `check_ip on`.
+- **Your own exceptions** go into an optional `allowlist_dir`, which overrides all
+  denylists.
 
 To keep lists fresh, the example `docker-compose.yml` includes optional
 [websyncd](https://github.com/TomTonic/websyncd) updater services — one per

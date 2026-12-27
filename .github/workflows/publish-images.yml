@@ -130,11 +130,19 @@ jobs:
 
               git config --global --add safe.directory /work/coredns
 
-              go mod edit -require github.com/TomTonic/fanout@${FANOUT_TAG}
-              go mod edit -require github.com/TomTonic/filterlist@${FILTERLIST_TAG}
-              go mod tidy
-
+              # make gen adds the plugins at their latest versions. Set the pinned
+              # versions afterwards: earlier, go mod tidy would drop them again.
               make gen
+              go get "github.com/TomTonic/fanout@${FANOUT_TAG}" "github.com/TomTonic/filterlist@${FILTERLIST_TAG}"
+
+              # GHSA-fpmh-frq8-7rj8: raise klauspost/compress to the fixed version, but
+              # never lower it. Remove this once CoreDNS requires v1.20.2 or later.
+              COMPRESS_MIN=v1.20.2
+              COMPRESS_CUR=$(go list -m -f "{{.Version}}" github.com/klauspost/compress)
+              if [ "$(printf "%s\n" "${COMPRESS_MIN}" "${COMPRESS_CUR}" | sort -V | head -n 1)" != "${COMPRESS_MIN}" ]; then
+                go get "github.com/klauspost/compress@${COMPRESS_MIN}"
+              fi
+
               # Skip tests - we assume that published modules are already tested in their own repos.
               # go test $(go list ./... | grep -Ev "^github.com/coredns/coredns/(test|coremain)$")
 
@@ -160,6 +168,18 @@ jobs:
               echo "Building for GOOS=${GOOS}, GOARCH=${GOARCH}, GOARM=${GOARM}"
               make coredns
               cp coredns /work/artifacts/coredns-armhf
+
+              # Fail if a binary does not contain the pinned plugin versions.
+              for bin in /work/artifacts/coredns-*; do
+                go version -m "${bin}" > /tmp/modules
+                for want in "fanout ${FANOUT_TAG}" "filterlist ${FILTERLIST_TAG}"; do
+                  if ! awk -v p="github.com/TomTonic/${want% *}" -v v="${want#* }" "\$2 == p && \$3 == v { ok = 1 } END { exit !ok }" /tmp/modules; then
+                    echo "${bin} does not contain ${want}" >&2
+                    exit 1
+                  fi
+                done
+                grep -E "TomTonic/|klauspost/compress" /tmp/modules
+              done
             '
 
           cp coredns/Dockerfile artifacts/Dockerfile

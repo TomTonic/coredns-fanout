@@ -33,6 +33,9 @@ my-dns/
     └── ...
 ```
 
+An optional `allowlists/` directory next to it holds your exceptions (see
+[Step 4](#allow-a-name-that-a-list-blocks)).
+
 - The **Corefile** is where you spend most of your time.
 - The **docker-compose.yml** decides how the container is networked and which
   filter-list updater services run.
@@ -180,19 +183,31 @@ upstreams with *different* server names, the cleanest approach is to point
 
 .:5301 {
     bind 127.0.0.1 ::1
-    forward . tls://9.9.9.11 { tls_servername dns11.quad9.net; health_check 10s }
+    forward . tls://9.9.9.11 {
+        tls_servername dns11.quad9.net
+        health_check 10s
+    }
 }
 .:5302 {
     bind 127.0.0.1 ::1
-    forward . tls://1.1.1.1 { tls_servername one.one.one.one; health_check 10s }
+    forward . tls://1.1.1.1 {
+        tls_servername one.one.one.one
+        health_check 10s
+    }
 }
 .:5303 {
     bind 127.0.0.1 ::1
-    forward . tls://2620:fe::11 { tls_servername dns11.quad9.net; health_check 10s }
+    forward . tls://2620:fe::11 {
+        tls_servername dns11.quad9.net
+        health_check 10s
+    }
 }
 .:5304 {
     bind 127.0.0.1 ::1
-    forward . tls://2606:4700:4700::1111 { tls_servername one.one.one.one; health_check 10s }
+    forward . tls://2606:4700:4700::1111 {
+        tls_servername one.one.one.one
+        health_check 10s
+    }
 }
 ```
 
@@ -219,8 +234,10 @@ fanout . tls://dns.example-resolver.net quic://doq.example-resolver.net h3://doh
 
 ## Step 4 — Domain filtering (filterlist)
 
-The `filterlist` plugin runs **before** `fanout`, so blocked names never reach
-your upstreams. It is already enabled in the shipped Corefile.
+The `filterlist` plugin runs **before** `fanout`, so a name on a denylist never
+reaches your upstreams. It also checks the answers that come back: a name that
+is only an alias (CNAME) of a blocked name is blocked as well. The plugin is
+already enabled in the shipped Corefile.
 
 Full option reference: <https://github.com/TomTonic/filterlist>
 
@@ -229,15 +246,18 @@ Full option reference: <https://github.com/TomTonic/filterlist>
 | Option | Meaning | Default |
 |--------|---------|---------|
 | `denylist_dir PATH` | Directory of denylist files. | — |
-| `allowlist_dir PATH` | Directory of allowlist files (overrides denylist matches). | — |
+| `allowlist_dir PATH` | Directory of allowlist files (overrides all denylists). | — |
+| `check_cname on\|off` | Also block names whose answer is an alias (CNAME) of a name on the denylist. | `on` |
+| `check_ip on\|off` | Also block names whose answer contains an IP address on the denylist. | `off` |
 | `action nxdomain\|nullip\|refuse` | How to answer a blocked query. | `nxdomain` |
 | `nullip ADDR` / `nullip6 ADDR` | Sinkhole addresses for `action nullip`. | `0.0.0.0` / `::` |
-| `ttl SECONDS` | TTL for `nullip` answers. | `3600` |
-| `deny_non_allowlisted` | Block everything *not* on the allowlist (strict mode). | `false` |
-| `invert_allowlist` | Treat non-`@@` rules in allowlist files as allow rules. | `false` |
-| `log_queries` | Log each query's block/allow outcome. | `false` |
+| `ttl SECONDS` | How long clients may cache `nxdomain` and `nullip` answers. | `3600` |
+| `deny_non_allowlisted on\|off` | Block everything *not* on the allowlist (strict mode). | `off` |
+| `invert_allowlist` | Write allowlist rules without `@@`: `\|\|example.com^` instead of `@@\|\|example.com^`. | not set |
+| `disable_RFC_checks on\|off` | Do not block names that violate RFC 1035 or IDNA rules. | `off` |
+| `log_queries` | Log the decision for each query, with the matching rule. | not set |
 | `debounce DURATION` | Wait this long after a file change before recompiling. | `300ms` |
-| `max_states N` | Cap wildcard-matcher memory (`0` = unlimited). | `200000` |
+| `max_states N` | Cap the memory for wildcard rules and regular expressions (`0` = unlimited). | `200000` |
 
 `action` values:
 
@@ -247,25 +267,112 @@ Full option reference: <https://github.com/TomTonic/filterlist>
 
 ### Supported list formats
 
-The plugin parses the DNS-relevant subset of common formats — you can drop in
-most public lists as-is:
+Lists made for DNS work as-is. This includes the three lists in the example
+`docker-compose.yml` (AdGuard DNS filter, StevenBlack hosts, and oisd small).
 
-- AdGuard / EasyList / ABP rules: `||example.com^`, `@@||allowed.com^`, `||*.ads.example.com^`
-- Hosts files: `0.0.0.0 example.com`, `127.0.0.1 example.com`
+| Rule | Effect |
+|------|--------|
+| `\|\|example.com^`, `0.0.0.0 example.com` | Blocks `example.com` and its subdomains. |
+| `\|example.com^` | Blocks only `example.com`, not its subdomains. |
+| `\|\|ads*.example.com^` | Wildcard: blocks `ads1.example.com`. |
+| `/^ads[0-9]+\./` | Regular expression: blocks `ads1.example.com`, but not `myads1.example.com`. |
+| `\|\|192.0.2.1^` | Blocks names that resolve to this address; needs `check_ip on`. |
+| `@@\|\|api.example.com^` | Exception. In a denylist file, it cancels blocking rules of the *same file* only. |
+| `…$important` | A blocking rule that applies despite an exception in the same file. |
+| `…$badfilter` | Disables the otherwise identical rule in the same file. |
+
+> **Avoid browser lists such as EasyList and EasyPrivacy as your only list.**
+> Many of their rules apply to certain requests only, for example
+> `||sentry.io^$third-party`. A DNS server cannot tell these requests apart, so
+> `filterlist` skips the rules. Use a list made for DNS instead, such as the
+> [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) or
+> [HaGeZi's lists](https://github.com/hagezi/dns-blocklists).
+
+The complete syntax is described in the
+[filterlist README](https://github.com/TomTonic/filterlist#rule-syntax).
+
+### Allow a name that a list blocks
+
+Do not edit downloaded lists: the next update overwrites your changes. Use an
+allowlist, which takes precedence over all denylists.
+
+1. Create the directory and a file with your exceptions:
+
+   ```bash
+   mkdir -p allowlists
+   echo '@@||shop.example.com^' >> allowlists/my-exceptions.txt
+   ```
+
+2. Add the directory to the `filterlist` block in your `Corefile`:
+
+   ```corefile
+   allowlist_dir /etc/coredns/allowlists
+   ```
+
+3. Restart CoreDNS once with `docker compose restart coredns`. Later changes to
+   the files are picked up automatically.
+
+The `@@` is required, unless you set `invert_allowlist`.
+
+### Aliases of blocked names (CNAME)
+
+Some trackers hide behind a name of the visited site. The name itself is on no
+list, but its CNAME record points to a tracker that is:
+
+```text
+metrics.shop.example  CNAME  shop.tracker.example
+```
+
+With `||tracker.example^` on a denylist, `metrics.shop.example` is blocked too.
+This is on by default; `check_cname off` disables it.
+
+- To see the alias, your upstream has to be asked first. The query therefore
+  leaves your network, but the client gets the blocked answer.
+- The check needs the CNAME records in the upstream's answer. Some routers and
+  VPN resolvers remove them.
+
+### Blocking by IP address
+
+Some lists also name the IP addresses of advertising or malware servers. The
+AdGuard DNS filter has more than 1,000 of them. They have no effect unless you
+set `check_ip on`, which blocks every name whose answer contains such an
+address.
+
+It is off by default because many websites can share one address, so a single
+rule can block unrelated sites.
+
+### Find out why a name is blocked
+
+Add `log_queries` to the `filterlist` block and restart CoreDNS. The log
+(`docker compose logs -f coredns`) then names the file, line, and rule for each
+decision:
+
+```text
+denylist match name=metrics.shop.example cname=shop.tracker.example rule=ads.txt:42 (tracker.example)
+```
+
+`cname=` shows the alias and `ip=` the address that led to the block. If the
+site should work, add the queried name to your allowlist. Remove `log_queries`
+afterwards: it writes a line for every query.
 
 ### Hot reload
 
 When files in the watched directories change, the plugin recompiles and swaps
-the active matchers atomically. A bad file is logged and the previous ruleset
-stays active — so a broken download never takes filtering down.
+the active matchers atomically. If that fails, the error is logged and the
+previous ruleset stays active.
+
+For each directory, the log shows a `compile summary` with the number of rules.
+`status=partial` means that at least one file could not be loaded.
 
 ### Example
 
 ```corefile
 filterlist {
     denylist_dir /etc/coredns/denylists
-    allowlist_dir /etc/coredns/allowlists   # optional
+    allowlist_dir /etc/coredns/allowlists   # optional: your exceptions
     action nxdomain
+    # check_cname off                       # do not block aliases of blocked names
+    # check_ip on                           # also block by IP address
 }
 ```
 
@@ -274,8 +381,9 @@ which plugins run (via its `plugin.cfg`), not the order of lines in the
 Corefile; `filterlist` always runs before `fanout`.
 
 > **Filtering and the cache.** In this image `filterlist` runs *before*
-> `cache`: blocked names are never stored in the cache, and a changed denylist
-> applies immediately instead of after cached answers expire.
+> `cache`, and it checks cached answers as well. A changed denylist therefore
+> applies immediately instead of after cached answers expire. Clients may still
+> keep a blocked answer for the time set with `ttl`.
 
 ---
 
@@ -296,7 +404,7 @@ denylist-updater-adguard-filter:
   environment:
     RESOURCE_URL: https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
     OUTPUT_PATH: /etc/coredns/denylists/adguard-filter.txt
-    POLL_INTERVAL: 6h
+    POLL_INTERVAL: 3h
     HEARTBEAT_ADDR: :8081
   volumes:
     - ./denylists:/etc/coredns/denylists
@@ -456,6 +564,23 @@ prometheus 127.0.0.1:9153
 
 This makes it easy to see which upstream is slow or flaky and whether your
 `race` / `weighted-random` setup behaves as expected.
+
+Search for `coredns_filterlist_` to see the filtering:
+
+- `coredns_filterlist_queries_total` counts queries by `result`: `forwarded`,
+  `allowlisted`, `blocked_denylist`, `blocked_cname`, `blocked_ip`,
+  `blocked_rfc` (invalid name), and `blocked_unlisted` (strict mode).
+- `coredns_filterlist_denylist_rules` is the number of active denylist rules. A
+  sudden drop points to a broken or changed list.
+- `coredns_filterlist_compile_errors_total` counts failed reloads.
+
+Share of blocked queries in PromQL:
+
+```promql
+sum(rate(coredns_filterlist_queries_total{result=~"blocked_.*"}[5m]))
+/
+sum(rate(coredns_filterlist_queries_total[5m]))
+```
 
 ---
 
